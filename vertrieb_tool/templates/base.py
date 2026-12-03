@@ -60,6 +60,12 @@ def text_absatz(text: str) -> Absatz:
     return [zeile(z) for z in text.splitlines()]
 
 
+def bild(cid: str, breite: int) -> Zeile:
+    """Bild im Mailtext (eingebettet, kein Anhang). cid muss in Vorlage.bilder() vorkommen."""
+    return "[Bild: Screenshot]", (f'<img src="cid:{cid}" width="{breite}" '
+                                  f'style="max-width:100%;border:1px solid #d0d7de">')
+
+
 def render(absaetze: list[Absatz]) -> tuple[str, str]:
     """(Text, HTML) aus Absätzen; leere Absätze fallen weg."""
     absaetze = [a for a in absaetze if a]
@@ -107,6 +113,7 @@ class Vorlage(QObject):
     DEFAULTS: dict = {}  # eigene Einstellungen (Präfix empfohlen, z.B. "bb_")
 
     changed = pyqtSignal()
+    empfaenger_geaendert = pyqtSignal()  # z.B. andere Empfänger je Variante
 
     def __init__(self, cfg: dict, fenster):
         super().__init__()
@@ -152,6 +159,10 @@ class Vorlage(QObject):
     def absaetze(self, p: Projekt) -> list[Absatz]:
         """Kompletter Mailtext inkl. Anrede und Gruß."""
         raise NotImplementedError
+
+    def bilder(self, p: Projekt) -> dict[str, bytes]:
+        """Im Text eingebettete Bilder: {cid: PNG-Daten} (siehe bild())."""
+        return {}
 
     def gruss(self) -> Absatz:
         return text_absatz(self.cfg.get("gruss", ""))

@@ -7,8 +7,8 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, QPoint, QProcess, QRect, QSize, QThread, QUrl, Qt, pyqtSignal
-from PyQt6.QtGui import QDesktopServices
+from PyQt6.QtCore import QBuffer, QIODevice, QObject, QPoint, QProcess, QRect, QSize, QThread, QUrl, Qt, pyqtSignal
+from PyQt6.QtGui import QDesktopServices, QGuiApplication, QImage, QKeySequence, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -432,4 +432,141 @@ class ScanPicker(QWidget):
         self._hover(False)
         for pfad in self._pdfs(ev):
             self.add_file(pfad)
+        ev.acceptProposedAction()
+
+
+# ----- Bild aus der Zwischenablage ------------------------------------------------
+class ClipboardImage(QFrame):
+    """Screenshot aus der Zwischenablage (Strg+V oder Button) – auch per Drag & Drop."""
+
+    changed = pyqtSignal()
+    MAX_BREITE = 1600  # größere Screenshots werden verkleinert (Mailgröße)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("dropzone")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAcceptDrops(True)
+        self._img: QImage | None = None
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 10, 10)
+        lay.setSpacing(8)
+        self.vorschau = QLabel()
+        self.vorschau.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        self.vorschau.hide()
+        lay.addWidget(self.vorschau)
+        self.hinweis = hint_label(
+            "Screenshot machen (z.B. Windows + Shift + S), dann hier klicken und Strg+V – oder:"
+        )
+        lay.addWidget(self.hinweis)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        einfuegen = with_icon(QPushButton("  Aus Zwischenablage einfügen"), "clipboard")
+        einfuegen.clicked.connect(self.einfuegen)
+        self.entfernen_btn = with_icon(set_role(QPushButton("  Entfernen"), "ghost"), "trash")
+        self.entfernen_btn.clicked.connect(self.entfernen)
+        self.entfernen_btn.hide()
+        row.addWidget(einfuegen)
+        row.addWidget(self.entfernen_btn)
+        row.addStretch(1)
+        lay.addLayout(row)
+
+    # --- Daten ---
+    def has_image(self) -> bool:
+        return self._img is not None
+
+    def breite(self) -> int:
+        return self._img.width() if self._img is not None else 0
+
+    def png(self) -> bytes:
+        if self._img is None:
+            return b""
+        puffer = QBuffer()
+        puffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        self._img.save(puffer, "PNG")
+        return bytes(puffer.data())
+
+    def set_image(self, img: QImage):
+        if img.width() > self.MAX_BREITE:
+            img = img.scaledToWidth(self.MAX_BREITE, Qt.TransformationMode.SmoothTransformation)
+        self._img = img
+        pix = QPixmap.fromImage(img)
+        if pix.width() > 520 or pix.height() > 260:
+            pix = pix.scaled(520, 260, Qt.AspectRatioMode.KeepAspectRatio,
+                             Qt.TransformationMode.SmoothTransformation)
+        self.vorschau.setPixmap(pix)
+        self.vorschau.show()
+        self.hinweis.setText(f"Screenshot {img.width()} × {img.height()} – Strg+V ersetzt ihn.")
+        self.entfernen_btn.show()
+        self.changed.emit()
+
+    def entfernen(self):
+        self._img = None
+        self.vorschau.clear()
+        self.vorschau.hide()
+        self.entfernen_btn.hide()
+        self.hinweis.setText(
+            "Screenshot machen (z.B. Windows + Shift + S), dann hier klicken und Strg+V – oder:"
+        )
+        self.changed.emit()
+
+    def einfuegen(self):
+        daten = QGuiApplication.clipboard().mimeData()
+        img = QGuiApplication.clipboard().image()
+        if img.isNull() and daten is not None and daten.hasUrls():
+            for url in daten.urls():
+                if url.isLocalFile():
+                    img = QImage(url.toLocalFile())
+                    if not img.isNull():
+                        break
+        if img.isNull():
+            self.hinweis.setText("In der Zwischenablage ist kein Bild. Erst einen Screenshot machen "
+                                 "(Windows + Shift + S), dann erneut einfügen.")
+            return
+        self.set_image(img)
+        self.setFocus()
+
+    # --- Tastatur / Maus / Drag & Drop ---
+    def keyPressEvent(self, ev):
+        if ev.matches(QKeySequence.StandardKey.Paste):
+            self.einfuegen()
+        else:
+            super().keyPressEvent(ev)
+
+    def mousePressEvent(self, ev):
+        self.setFocus()
+        super().mousePressEvent(ev)
+
+    def focusInEvent(self, ev):
+        self._hover(True)
+        super().focusInEvent(ev)
+
+    def focusOutEvent(self, ev):
+        self._hover(False)
+        super().focusOutEvent(ev)
+
+    def _hover(self, an: bool):
+        self.setProperty("hover", "true" if an else "false")
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    @staticmethod
+    def _bilddateien(ev) -> list[str]:
+        if not ev.mimeData().hasUrls():
+            return []
+        return [u.toLocalFile() for u in ev.mimeData().urls()
+                if u.isLocalFile() and u.toLocalFile().lower().endswith((".png", ".jpg", ".jpeg", ".bmp"))]
+
+    def dragEnterEvent(self, ev):
+        if self._bilddateien(ev) or ev.mimeData().hasImage():
+            ev.acceptProposedAction()
+
+    def dropEvent(self, ev):
+        if ev.mimeData().hasImage():
+            img = QImage(ev.mimeData().imageData())
+        else:
+            img = QImage(self._bilddateien(ev)[0])
+        if not img.isNull():
+            self.set_image(img)
         ev.acceptProposedAction()

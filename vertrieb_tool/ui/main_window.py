@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QGuiApplication
+from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtGui import QGuiApplication, QImage, QTextDocument
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QFormLayout,
@@ -140,6 +140,7 @@ class MainWindow(QMainWindow):
             w.hide()
             root.addWidget(w)
             v.changed.connect(lambda v=v: self._vorlage_geaendert(v))
+            v.empfaenger_geaendert.connect(lambda v=v: self._empfaenger_setzen(v))
         root.addStretch(1)
 
         # --- Vorschau (rechts) ---
@@ -211,9 +212,7 @@ class MainWindow(QMainWindow):
             v.widget().setVisible(v is neu)
         self.vorlage = neu
         self._tabs[vid].setChecked(True)
-        an, cc = neu.empfaenger()
-        self.to_edit.setText(an)
-        self.cc_edit.setText(cc)
+        self._empfaenger_setzen(neu)
         neu.projekt_geaendert(self.projekt())
         self.preview_manuell = False
         self.edit_bar.hide()
@@ -223,6 +222,12 @@ class MainWindow(QMainWindow):
         if speichern and self.cfg.get("vorlage") != vid:
             self.cfg["vorlage"] = vid
             save_config(self.cfg)
+
+    def _empfaenger_setzen(self, v):
+        if v is self.vorlage:
+            an, cc = v.empfaenger()
+            self.to_edit.setText(an)
+            self.cc_edit.setText(cc)
 
     def _vorlage_geaendert(self, v):
         if v is self.vorlage:
@@ -256,6 +261,11 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "preview") or self.preview_manuell:
             return
         self._preview_update = True
+        # eingebettete Bilder (cid:…) in der Vorschau anzeigen
+        doc = self.preview.document()
+        for cid, daten in self.vorlage.bilder(self.projekt()).items():
+            doc.addResource(QTextDocument.ResourceType.ImageResource.value, QUrl(f"cid:{cid}"),
+                            QImage.fromData(daten))
         self.preview.setHtml(self.build_mail()[1])
         self._preview_update = False
 
@@ -373,9 +383,10 @@ class MainWindow(QMainWindow):
         self.set_status("Sende Email …")
         text, html = self.mail_content()
         cfg, subject, vorlage = dict(self.cfg), self.subject_edit.text(), self.vorlage
+        bilder = vorlage.bilder(p)
 
         def senden():
-            return send_and_file(cfg, password or "", to, cc, subject, text, html)
+            return send_and_file(cfg, password or "", to, cc, subject, text, html, bilder)
 
         run_in_background(self, senden, lambda hinweis: self.send_done(hinweis, vorlage, p, gewaehlt),
                           self.send_failed)

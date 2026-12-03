@@ -2,6 +2,8 @@
 
 Ablauf: Mail senden, danach das Scan-PDF (Wareneingang-Beistellung-Zettel) nach
 Aktuell\\BGR kopieren und – je nach Variante – einen Eintrag oben in die README schreiben.
+
+Variante „Zoll“: Bitte an den Vertrieb um Zollanmeldung, mit Screenshot aus der Zwischenablage.
 """
 
 from __future__ import annotations
@@ -23,8 +25,10 @@ from .. import projekt as pj
 from ..core import save_config
 from ..mail import fetch_scans
 from ..ui.style import LABEL_W, field_label, hint_label
-from ..ui.widgets import ScanPicker, ToggleRow, multiline, run_in_background
-from .base import Aktion, Projekt, Vorlage, fett, info_label, rot, settings_form, zeile, zeilen
+from ..ui.widgets import ClipboardImage, ScanPicker, ToggleRow, multiline, run_in_background
+from .base import Aktion, Projekt, Vorlage, bild, fett, info_label, rot, settings_form, zeile, zeilen
+
+ZOLL_CID = "zoll-screenshot@vertrieb-tool"
 
 
 @dataclass(frozen=True)
@@ -34,6 +38,9 @@ class Variante:
     art: str = ""  # QUAL / EVM (fett im Text) – leer bei "Ohne"
     datei: str = "Bestellung_{datum}.pdf"  # Name des Scans in Aktuell\BGR ({datum} = TTMMJJ)
     details: bool = False  # Felder "Beistellung von" usw. + README-Eintrag
+    scan: bool = True  # Scan auswählen und nach Aktuell\BGR kopieren
+    zoll: bool = False  # Zollanmeldung: eigener Text + Screenshot aus der Zwischenablage
+    einstellungen: str = "bb"  # Präfix für Empfänger/Anrede: bb_empfaenger, bb_cc, bb_anrede
 
 
 VARIANTEN: dict[str, Variante] = {
@@ -46,6 +53,12 @@ VARIANTEN: dict[str, Variante] = {
         betreff_zusatz="Teil2 Vernieten GCD",
         satz="Das ist die Beistellung zum Vernieten bei GCD.",
         datei="Bestellung_Teil2_{datum}.pdf",
+    ),
+    "Zoll": Variante(
+        betreff_zusatz="Zollanmeldung",
+        scan=False,
+        zoll=True,
+        einstellungen="bb_zoll",  # nur an den Vertrieb
     ),
     # TODO Dateinamen für QUAL/EVM/Ohne sind vorläufig – Schema wird noch geklärt
     "QUAL": Variante(art="QUAL", datei="Bestellung_QUAL_{datum}.pdf", details=True),
@@ -64,6 +77,9 @@ class Bauteilbeistellung(Vorlage):
         "bb_empfaenger": "lager@gcd.de; vertrieb@gcd.de",
         "bb_cc": "",
         "bb_anrede": "Hallo Lager, hallo Vertrieb,",
+        "bb_zoll_empfaenger": "vertrieb@gcd.de",
+        "bb_zoll_cc": "",
+        "bb_zoll_anrede": "Hallo Vertrieb,",
         "kunden_kurz": {},  # Kundenordner -> Kurzname, z.B. TEXAS_INSTRUMENTS -> TI (wird gelernt)
     }
 
@@ -130,8 +146,16 @@ class Bauteilbeistellung(Vorlage):
         d.addWidget(self.frei_edit, 3, 1)
         root.addWidget(self.details_box)
 
+        # --- Screenshot (Zoll) ---
+        self.bild_box = QGroupBox("SCREENSHOT  (Liste auf M)")
+        bl = QVBoxLayout(self.bild_box)
+        self.screenshot = ClipboardImage()
+        self.screenshot.changed.connect(upd)
+        bl.addWidget(self.screenshot)
+        root.addWidget(self.bild_box)
+
         # --- Scan ---
-        scan_box = QGroupBox("SCAN  (Wareneingang-Beistellung-Zettel)")
+        self.scan_box = scan_box = QGroupBox("SCAN  (Wareneingang-Beistellung-Zettel)")
         sl = QVBoxLayout(scan_box)
         sl.setSpacing(8)
         self.picker = ScanPicker()
@@ -149,6 +173,11 @@ class Bauteilbeistellung(Vorlage):
     def _variante_geaendert(self):
         v = self._variante()
         self.details_box.setVisible(v is None or v.details)
+        self.scan_box.setVisible(v is None or v.scan)
+        self.bild_box.setVisible(v is not None and v.zoll)
+        if v is not None and v.zoll and not self.screenshot.has_image():
+            self.screenshot.setFocus()  # Strg+V fügt direkt ein
+        self.empfaenger_geaendert.emit()
         self.changed.emit()
 
     def _variante(self) -> Variante | None:
@@ -216,13 +245,19 @@ class Bauteilbeistellung(Vorlage):
         self.bestuecken_edit.clear()
         self.frei_edit.clear()
         self.spare.setChecked(False)
+        self.screenshot.entfernen()
         self._kunde_manuell = False
         self.kunde_edit.setText(self._kunde_vorschlag(self.projekt.firma))
         self.picker.clear_selection()
 
     # ----- Mail -----
+    def _key(self, name: str) -> str:
+        """Einstellungs-Schlüssel der aktuellen Variante, z.B. bb_zoll_empfaenger."""
+        v = self._variante()
+        return f"{v.einstellungen if v else 'bb'}_{name}"
+
     def empfaenger(self) -> tuple[str, str]:
-        return self.cfg.get("bb_empfaenger", ""), self.cfg.get("bb_cc", "")
+        return self.cfg.get(self._key("empfaenger"), ""), self.cfg.get(self._key("cc"), "")
 
     def betreff(self, p: Projekt) -> str:
         v = self._variante()
@@ -239,7 +274,15 @@ class Bauteilbeistellung(Vorlage):
         kunde = self.kunde() or p.firma or "…"
         k_html = f"<b>{esc(kunde)}</b>"
         zettel = "habe ich mit dem Wareneingang-Beistellung-Zettel in die Warenannahme gebracht."
-        out = [[zeile(self.cfg.get("bb_anrede", ""))]]
+        out = [[zeile(self.cfg.get(self._key("anrede"), ""))]]
+
+        if v.zoll:
+            out.append([zeile("bitte die Zollanmeldung für die Beistellung zu Zeroone durchführen.")])
+            out.append([zeile("Die entsprechende Liste steht auf M:")])
+            if self.screenshot.has_image():
+                out.append([bild(ZOLL_CID, min(self.screenshot.breite(), 800))])
+            out.append(self.gruss())
+            return out
 
         if not v.details:  # Teil 1 / Teil 2
             out.append([zeile(f"die {kunde}-Beistellung für das oben genannte Projekt {zettel}",
@@ -280,12 +323,14 @@ class Bauteilbeistellung(Vorlage):
             return fehler
         v = self._variante()
         if v is None:
-            return "Bitte die Variante wählen (Teil 1, Teil 2, QUAL, EVM oder Ohne)."
+            return "Bitte die Variante wählen (" + ", ".join(VARIANTEN) + ")."
         if not self.kunde():
             return "Bitte den Kunden eintragen."
         if v.details and not zeilen(self.von_edit.toPlainText()):
             return "Bitte eintragen, was beigestellt wurde („Beistellung von“)."
-        if self.picker.selected() is None:
+        if v.zoll and not self.screenshot.has_image():
+            return "Bitte den Screenshot der Liste einfügen (Strg+V oder „Aus Zwischenablage einfügen“)."
+        if v.scan and self.picker.selected() is None:
             return "Bitte den Scan des Beistellung-Zettels auswählen (oder als PDF hineinziehen)."
         return None
 
@@ -309,7 +354,7 @@ class Bauteilbeistellung(Vorlage):
     def aktionen(self, p: Projekt) -> list[Aktion]:
         v = self._variante()
         scan = self.picker.selected()
-        if v is None or scan is None or p.aktuell is None:
+        if v is None or not v.scan or scan is None or p.aktuell is None:
             return []
         bgr = pj.bgr_dir(p.aktuell)
         ziel = bgr / self._dateiname()
@@ -332,6 +377,12 @@ class Bauteilbeistellung(Vorlage):
             aktionen.append(Aktion("README ergänzen", detail, readme))
         return aktionen
 
+    def bilder(self, p: Projekt) -> dict[str, bytes]:
+        v = self._variante()
+        if v is not None and v.zoll and self.screenshot.has_image():
+            return {ZOLL_CID: self.screenshot.png()}
+        return {}
+
     def nach_senden(self, p: Projekt) -> None:
         # Kurznamen merken (z.B. TEXAS_INSTRUMENTS -> TI), beim nächsten Mal vorbelegt
         kunde = self.kunde()
@@ -344,12 +395,19 @@ class Bauteilbeistellung(Vorlage):
         an = QLineEdit(cfg.get("bb_empfaenger", ""))
         cc = QLineEdit(cfg.get("bb_cc", ""))
         anrede = QLineEdit(cfg.get("bb_anrede", ""))
+        zoll_an = QLineEdit(cfg.get("bb_zoll_empfaenger", ""))
+        zoll_cc = QLineEdit(cfg.get("bb_zoll_cc", ""))
+        zoll_anrede = QLineEdit(cfg.get("bb_zoll_anrede", ""))
         kurz = multiline(4)
         kurz.setPlainText("\n".join(f"{k} = {v}" for k, v in sorted(cfg.get("kunden_kurz", {}).items())))
         page = settings_form([
             ("An", an),
             ("CC", cc),
             ("Anrede", anrede),
+            ("", info_label("Variante Zoll:")),
+            ("An (Zoll)", zoll_an),
+            ("CC (Zoll)", zoll_cc),
+            ("Anrede (Zoll)", zoll_anrede),
             ("Kunden-Kurznamen", kurz),
             ("", info_label("Ordnername = Name in der Mail, z.B. TEXAS_INSTRUMENTS = TI. "
                             "Wird automatisch gemerkt, wenn der Kunde in der Mail geändert wird.")),
@@ -363,6 +421,8 @@ class Bauteilbeistellung(Vorlage):
                     if k and v:
                         mapping[k] = v
             return {"bb_empfaenger": an.text().strip(), "bb_cc": cc.text().strip(),
-                    "bb_anrede": anrede.text(), "kunden_kurz": mapping}
+                    "bb_anrede": anrede.text(), "kunden_kurz": mapping,
+                    "bb_zoll_empfaenger": zoll_an.text().strip(), "bb_zoll_cc": zoll_cc.text().strip(),
+                    "bb_zoll_anrede": zoll_anrede.text()}
 
         return page, werte

@@ -103,7 +103,7 @@ def harden_html(html: str) -> str:
 
 
 def send_mail(cfg: dict, password: str, to: list[str], cc: list[str], subject: str,
-              body: str, html: str | None = None) -> EmailMessage:
+              body: str, html: str | None = None, bilder: dict[str, bytes] | None = None) -> EmailMessage:
     msg = EmailMessage()
     msg["From"] = cfg["absender"]
     msg["To"] = ", ".join(to)
@@ -118,6 +118,12 @@ def send_mail(cfg: dict, password: str, to: list[str], cc: list[str], subject: s
         if not html.lstrip().lower().startswith(("<!doctype", "<html")):
             html = f"<html><body>{html}</body></html>"
         msg.add_alternative(html, subtype="html")
+        if bilder:
+            # Bilder im Text (<img src="cid:...">) als "related"-Teile an den HTML-Teil hängen
+            html_teil = msg.get_payload()[-1]
+            for cid, daten in bilder.items():
+                html_teil.add_related(daten, maintype="image", subtype="png", cid=f"<{cid}>",
+                                      filename=f"{cid.split('@')[0]}.png", disposition="inline")
 
     ctx = ssl.create_default_context()
     host, port, sec = cfg["smtp_server"], int(cfg["smtp_port"]), cfg["smtp_security"]
@@ -159,13 +165,13 @@ class SendError(Exception):
 
 
 def send_and_file(cfg: dict, password: str, to: list[str], cc: list[str], subject: str,
-                  body: str, html: str | None) -> str:
+                  body: str, html: str | None, bilder: dict[str, bytes] | None = None) -> str:
     """Senden und Kopie in den Gesendet-Ordner legen.
 
     Gibt einen Hinweis zurück (leer = alles ok). Wirft SendError, wenn das Senden scheitert.
     """
     try:
-        msg = send_mail(cfg, password, to, cc, subject, body, html)
+        msg = send_mail(cfg, password, to, cc, subject, body, html, bilder)
     except smtplib.SMTPAuthenticationError:
         raise SendError("Anmeldung fehlgeschlagen – Benutzername oder Passwort falsch.")
     except Exception as exc:
