@@ -12,7 +12,8 @@ Baugruppendaten liegen auf M – Info an den Vertrieb.
 
 ### Bauteilbeistellung
 Beistellung in die Warenannahme gebracht – Info an Lager und Vertrieb.
-- **Variante**: `Teil 1` (Zeroone) · `Teil 2` (Vernieten GCD) · `QUAL` · `EVM` · `Ohne`
+- **Variante**: `Teil 1` (Zeroone) · `Teil 2` (Vernieten GCD) · `Zoll` · `QUAL` · `EVM` · `Ohne`
+- **Zoll**: nur an den Vertrieb, Bitte um Zollanmeldung für die Beistellung zu Zeroone – mit Screenshot der Liste aus der Zwischenablage (Strg+V), im Text eingebettet; kein Scan
 - **Kunde**: aus dem Pfad vorbelegt, änderbar (z.B. TEXAS_INSTRUMENTS → TI, wird gemerkt)
 - bei QUAL/EVM/Ohne: Beistellung von, Bestücken von, Spare-Hinweis, Freitext (rot)
 - **Scan**: die letzten Scans vom Scanner (`mail.sender@gcd.de`) aus dem Posteingang – ansehen, richtigen wählen; oder PDF hineinziehen
